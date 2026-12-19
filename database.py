@@ -188,3 +188,18 @@ def get_submissions_between_dates(group_id, start_date_str, end_date_str):
     results = c.fetchall()
     conn.close()
     return results
+
+def prune_old_submissions(days=35):
+    """Deletes submission rows older than `days` days. Returns rows deleted.
+
+    Users, groups, streaks and totals are untouched; only the per-day
+    submission history beyond the report window is removed.
+    """
+    conn = get_connection()
+    c = conn.cursor()
+    cutoff_str = (date.today() - timedelta(days=days)).isoformat()
+    c.execute("DELETE FROM submissions WHERE date(timestamp) < ?", (cutoff_str,))
+    deleted = c.rowcount
+    conn.commit()
+    conn.close()
+    return deleted

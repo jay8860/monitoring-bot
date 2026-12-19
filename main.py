@@ -1,14 +1,12 @@
 import logging
 import pytz
 import os
-import asyncio
 from datetime import time, datetime, timedelta
 import database
 import reports
 from telegram import Update
 from telegram.ext import ApplicationBuilder, ContextTypes, CommandHandler, MessageHandler, filters
 from dotenv import load_dotenv
-from ultralytics import YOLO
 import random
 import messages
 
@@ -40,9 +38,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     await update.message.reply_text(msg, parse_mode='Markdown')
 
-# Load model (globally to cache it)
-model = YOLO('yolov8n.pt')
-
 async def register_group_middleware(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Middleware-like handler to register groups whenever a message is received.
@@ -67,26 +62,6 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.message.from_user
     full_name = user.full_name
     
-    # --- Person Detection Start ---
-    # Download photo
-    photo_file = await update.message.photo[-1].get_file()
-    file_path = f"temp_{user.id}_{datetime.now().timestamp()}.jpg"
-    await photo_file.download_to_drive(file_path)
-    
-    # Run Inference
-    results = await asyncio.to_thread(model, file_path, verbose=False)
-    
-    # Count persons (captured for metadata)
-    person_count = 0
-    for r in results:
-        for cls in r.boxes.cls:
-            if int(cls) == 0:
-                person_count += 1
-                
-    # Cleanup
-    if os.path.exists(file_path):
-        os.remove(file_path)
-    # --- Person Detection End ---
 
     # Register/Update user (specific to this group)
     database.add_user_if_not_exists(user.id, group_id, full_name)
@@ -103,6 +78,19 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Silencing duplicate replies to declutter group
         # await update.message.reply_text(f"{full_name}, you have already submitted today.", reply_to_message_id=update.message.id)
         pass
+
+async def prune_old_submissions_job(context: ContextTypes.DEFAULT_TYPE):
+    """Daily housekeeping: drop submission rows older than 35 days.
+
+    35 days preserves the fortnightly (15d) and monthly (30d) reports.
+    Failure-guarded so housekeeping can never crash the bot.
+    """
+    try:
+        deleted = database.prune_old_submissions(days=35)
+        if deleted:
+            logging.info(f"Pruned {deleted} submission rows older than 35 days.")
+    except Exception as e:
+        logging.error(f"Failed to prune old submissions: {e}")
 
 # Scheduled Jobs
 async def send_daily_reminder(context: ContextTypes.DEFAULT_TYPE):
@@ -355,6 +343,9 @@ def main():
     job_queue = application.job_queue
     tz = pytz.timezone('Asia/Kolkata')
     
+    # 3:00 AM - Prune submissions older than 35 days (housekeeping)
+    job_queue.run_daily(prune_old_submissions_job, time(hour=3, minute=0, tzinfo=tz))
+
     # 8:00 AM - Reminder
     job_queue.run_daily(send_daily_reminder, time(hour=8, minute=0, tzinfo=tz))
 
