@@ -1,7 +1,23 @@
-import pandas as pd
+from openpyxl import Workbook
 from datetime import date, timedelta
 import database
 import os
+
+
+def _write_excel(rows, columns, filename):
+    """Writes rows (list of dicts) to an .xlsx with the given column order.
+
+    Replaces the previous DataFrame.to_excel(index=False) calls, keeping
+    the same default sheet name ("Sheet1") and header row.
+    """
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sheet1"
+    ws.append(columns)
+    for row in rows:
+        ws.append([row.get(col, '') for col in columns])
+    wb.save(filename)
+    return filename
 
 def generate_missing_workers_excel(group_id, date_obj=None):
     if date_obj is None:
@@ -25,10 +41,8 @@ def generate_missing_workers_excel(group_id, date_obj=None):
     if not missing_workers:
         return None
         
-    df = pd.DataFrame(missing_workers)
     filename = f"missing_report_g{group_id}_{date_str}.xlsx"
-    df.to_excel(filename, index=False)
-    return filename
+    return _write_excel(missing_workers, ['Name', 'Telegram ID', 'Date'], filename)
 
 def get_daily_stats(group_id):
     """Generates a text summary for the daily report (6 PM)."""
@@ -174,10 +188,8 @@ def generate_low_attendance_excel(group_id):
     if not low_attendance:
         return None
         
-    df = pd.DataFrame(low_attendance)
     filename = f"low_attendance_g{group_id}_{start_str}_to_{end_str}.xlsx"
-    df.to_excel(filename, index=False)
-    return filename
+    return _write_excel(low_attendance, ['Name', 'Telegram ID', 'Visits (Mon-Fri)'], filename)
 
 def generate_attendance_register(group_id, start_date, end_date):
     """
@@ -239,21 +251,15 @@ def generate_attendance_register(group_id, start_date, end_date):
         
         matrix_data.append(row)
         
-    # 5. Create DataFrame
     if not matrix_data:
         return None
-        
-    df = pd.DataFrame(matrix_data)
-    
-    # 6. Sort by Percentage (low to high)
-    df.sort_values(by='Percentage', ascending=True, inplace=True)
-    
-    # 7. Reorder columns to put Stats first or last? 
-    # Let's keep Name, Percentage, Total Present, then Dates...
+
+    # 5. Sort by Percentage (low to high)
+    matrix_data.sort(key=lambda r: r['Percentage'])
+
+    # 6. Columns: Name, Percentage, Total Present, then Dates...
+    # (Total Days is computed above but was not included in the old output.)
     cols = ['Name', 'Percentage', 'Total Present'] + date_columns
-    df = df[cols]
-    
+
     filename = f"attendance_register_g{group_id}_{start_str}_to_{end_str}.xlsx"
-    df.to_excel(filename, index=False)
-    
-    return filename
+    return _write_excel(matrix_data, cols, filename)
